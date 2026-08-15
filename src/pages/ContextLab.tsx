@@ -153,7 +153,7 @@ export default function ContextLab() {
   );
 }
 function MyText() {
-  const { sets, terms } = useStore();
+  const { sets, terms, userTexts, saveUserText } = useStore();
   const [text, setText] = useState("");
   const [setId, setSetId] = useState(sets[0]?.id || "all");
   const [found, setFound] = useState<typeof terms>([]);
@@ -173,14 +173,48 @@ function MyText() {
     );
   }
   function start() {
-    sessionStorage.setItem(
-      "ll-custom-text",
-      JSON.stringify({ text, termIds: found.map((x) => x.id) }),
-    );
-    nav("/texts/my-text");
+    const saved = saveUserText({
+      text,
+      termIds: found.map((x) => x.id),
+    });
+    nav(`/texts/${saved.id}`);
   }
   return (
-    <div className="my-text-layout">
+    <>
+      {userTexts.length > 0 && (
+        <>
+          <div className="results-line">
+            <b>{userTexts.length} saved texts</b>
+            <span>Your personal library</span>
+          </div>
+          <div className="texts-grid saved-texts-grid">
+            {userTexts.map((x, i) => (
+              <article key={x.id}>
+                <div className={`text-cover cover-${i % 5}`}>
+                  <span>My text</span>
+                  <FileText />
+                  <i>Saved</i>
+                </div>
+                <div className="text-card-body">
+                  <div className="text-card-meta">
+                    <b>MY TEXT</b>
+                    <span>
+                      <Clock /> {x.wordCount} words · {x.estimatedMinutes} min
+                    </span>
+                  </div>
+                  <h3>{x.title}</h3>
+                  <p>{x.text.slice(0, 120)}{x.text.length > 120 ? "…" : ""}</p>
+                  <small>{x.termIds.length} matched expressions</small>
+                  <Link className="btn ghost" to={`/texts/${x.id}`}>
+                    Continue reading <ArrowRight />
+                  </Link>
+                </div>
+              </article>
+            ))}
+          </div>
+        </>
+      )}
+      <div className="my-text-layout">
       <section className="my-text-editor">
         <span className="kicker">YOUR TEXT, YOUR VOCABULARY</span>
         <h2>Turn anything you read into practice</h2>
@@ -249,6 +283,7 @@ function MyText() {
           </>
         )}
       </aside>
-    </div>
+      </div>
+    </>
   );
 }

@@ -31,5 +31,10 @@ service cloud.firestore {
       allow read: if ownsExisting();
       allow update, delete: if false;
     }
+    match /userTexts/{id} {
+      allow create: if ownsIncoming();
+      allow read, delete: if ownsExisting();
+      allow update: if ownsExisting() && ownsIncoming() && userIdUnchanged();
+    }
   }
 }

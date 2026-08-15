@@ -23,23 +23,27 @@ type CustomText = { text: string; termIds: string[] };
 const esc = (x: string) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 export default function TextReader() {
   const { textId } = useParams();
-  const { terms, sets, libraryTexts, addLibrary, addTerm, saveSession } =
+  const { terms, sets, libraryTexts, userTexts, addLibrary, addTerm, saveSession } =
     useStore();
-  const custom = textId === "my-text";
-  const saved: CustomText | null = custom
+  const userItem = userTexts.find((x) => x.id === textId);
+  const legacyCustom = textId === "my-text";
+  const saved: CustomText | null = legacyCustom
     ? (JSON.parse(
         sessionStorage.getItem("ll-custom-text") || '{"text":"","termIds":[]}',
       ) as CustomText)
     : null;
   const item = libraryTexts.find((x) => x.id === textId);
-  const text = custom ? saved?.text || "" : item?.text || "";
-  const targets: Term[] = custom
-    ? terms.filter((t) => saved?.termIds.includes(t.id))
-    : item?.targetTerms
-        .map((name) =>
-          terms.find((t) => t.term.toLowerCase() === name.toLowerCase()),
-        )
-        .filter((term): term is Term => Boolean(term)) || [];
+  const custom = Boolean(userItem) || legacyCustom;
+  const text = userItem?.text || saved?.text || item?.text || "";
+  const targets: Term[] = userItem
+    ? terms.filter((t) => userItem.termIds.includes(t.id))
+    : legacyCustom && saved
+      ? terms.filter((t) => saved.termIds.includes(t.id))
+      : item?.targetTerms
+          .map((name) =>
+            terms.find((t) => t.term.toLowerCase() === name.toLowerCase()),
+          )
+          .filter((term): term is Term => Boolean(term)) || [];
   const [mode, setMode] = useState<Mode>("read");
   const [active, setActive] = useState<Term | null>(null);
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -80,7 +84,7 @@ export default function TextReader() {
     ).length;
     const total = Math.max(targets.length, 1);
     saveSession({
-      setId: custom ? "context-custom" : item!.id,
+      setId: userItem?.id || (legacyCustom ? "context-custom" : item!.id),
       mode: `context-${mode}`,
       correct,
       incorrect: total - correct,
@@ -101,7 +105,7 @@ export default function TextReader() {
         <div>
           <span className="level-chip">{custom ? "MY TEXT" : item?.level}</span>
           <span>{custom ? "Personal practice" : item?.topic}</span>
-          <h1>{custom ? "My Context Practice" : item?.title}</h1>
+          <h1>{userItem?.title || (custom ? "My Context Practice" : item?.title)}</h1>
           <div>
             <Clock /> {text.trim().split(/\s+/).length} words ·{" "}
             {Math.max(1, Math.ceil(text.trim().split(/\s+/).length / 70))} min{" "}
@@ -201,28 +205,56 @@ export default function TextReader() {
           )}
           {mode === "choice" && (
             <ChoicePractice
-              target={targets[0]}
+              text={text}
               terms={targets}
-              done={(ok) => {
+              onComplete={(result) => {
                 saveSession({
-                  setId: item?.id || "context-custom",
+                  setId:
+                    userItem?.id ||
+                    (legacyCustom ? "context-custom" : item!.id),
                   mode: "context-choice",
-                  correct: ok ? 1 : 0,
-                  incorrect: ok ? 0 : 1,
-                  score: ok ? 100 : 0,
+                  correct: result.correct,
+                  incorrect: result.incorrect,
+                  score: Math.round((result.correct / result.total) * 100),
                 });
-                toast(
-                  ok
-                    ? "Correct — session saved"
-                    : "Keep practising — session saved",
-                );
+                toast("Context session saved");
+                nav("/progress", {
+                  state: {
+                    result: {
+                      correct: result.correct,
+                      wrong: result.incorrect,
+                      total: result.total,
+                    },
+                  },
+                });
               }}
             />
           )}
           {mode === "meaning" && (
             <MeaningPractice
-              target={targets[1] || targets[0]}
+              text={text}
               terms={targets}
+              onComplete={(result) => {
+                saveSession({
+                  setId:
+                    userItem?.id ||
+                    (legacyCustom ? "context-custom" : item!.id),
+                  mode: "context-meaning",
+                  correct: result.correct,
+                  incorrect: result.incorrect,
+                  score: Math.round((result.correct / result.total) * 100),
+                });
+                toast("Context session saved");
+                nav("/progress", {
+                  state: {
+                    result: {
+                      correct: result.correct,
+                      wrong: result.incorrect,
+                      total: result.total,
+                    },
+                  },
+                });
+              }}
             />
           )}{" "}
           {mode === "check" && (
@@ -359,67 +391,206 @@ function renderText(
     );
   });
 }
+function contextSentencesFor(text: string, terms: Term[]) {
+  const used = new Set<string>();
+  return terms.map((t) => {
+    const matches = text
+      .split(/(?<=[.!?])\s+/)
+      .filter((s) => s.toLowerCase().includes(t.term.toLowerCase()));
+    const fresh = matches.find((s) => !used.has(s));
+    const sentence = fresh || matches[0] || t.example || t.term;
+    used.add(sentence);
+    return sentence;
+  });
+}
+function shuffleTerms(list: Term[], count: number) {
+  return [...list].sort(() => Math.random() - 0.5).slice(0, count);
+}
 function ChoicePractice({
-  target,
+  text,
   terms,
-  done,
+  onComplete,
 }: {
-  target?: Term;
+  text: string;
   terms: Term[];
-  done: (x: boolean) => void;
+  onComplete: (result: {
+    correct: number;
+    incorrect: number;
+    total: number;
+  }) => void;
 }) {
+  const [idx, setIdx] = useState(0);
   const [selected, setSelected] = useState("");
-  if (!target) return <p>No matched vocabulary in this text.</p>;
-  const options = [
-    target,
-    ...terms.filter((x) => x.id !== target.id).slice(0, 3),
-  ];
+  const [revealed, setRevealed] = useState(false);
+  const [correct, setCorrect] = useState(0);
+  const [wrong, setWrong] = useState(0);
+  const target = terms[idx];
+  const contextSentences = useMemo(
+    () => contextSentencesFor(text, terms),
+    [text, terms],
+  );
+  const options = useMemo(() => {
+    if (!target) return [];
+    const distractors = shuffleTerms(
+      terms.filter((x) => x.id !== target.id),
+      3,
+    );
+    return shuffleTerms([target, ...distractors], distractors.length + 1);
+  }, [target, terms, idx]);
+  if (!terms.length)
+    return <p>No matched vocabulary in this text.</p>;
+  if (!target) return null;
+  const contextSentence = contextSentences[idx];
+  const isLast = idx + 1 >= terms.length;
+  function check() {
+    const ok = selected === target!.id;
+    if (ok) setCorrect((value) => value + 1);
+    else setWrong((value) => value + 1);
+    setRevealed(true);
+  }
+  function advance() {
+    if (isLast) {
+      onComplete({
+        correct,
+        incorrect: wrong,
+        total: terms.length,
+      });
+      return;
+    }
+    setIdx((value) => value + 1);
+    setSelected("");
+    setRevealed(false);
+  }
   return (
-    <div className="context-quiz">
+    <div className="context-quiz" key={target.id}>
       <span className="kicker">CHOOSE IN CONTEXT</span>
-      <h2>{target.example || `Choose the expression that fits this text.`}</h2>
+      <p>
+        Question {idx + 1} of {terms.length}
+      </p>
+      <h2>{contextSentence}</h2>
       <p>Which expression is being used?</p>
       {options.map((t) => (
         <button
           className={selected === t.id ? "selected" : ""}
-          onClick={() => setSelected(t.id)}
+          onClick={() => !revealed && setSelected(t.id)}
+          disabled={revealed}
           key={t.id}
         >
           {t.term}
         </button>
       ))}
-      <button
-        className="btn"
-        disabled={!selected}
-        onClick={() => done(selected === target.id)}
-      >
-        Check answer
-      </button>
+      {!revealed ? (
+        <button className="btn" disabled={!selected} onClick={check}>
+          Check answer
+        </button>
+      ) : (
+        <>
+          <div className="correct-note">
+            <Check />
+            {selected === target.id
+              ? "Correct — well noticed in context."
+              : `The answer is “${target.term}”.`}
+          </div>
+          <button className="btn" onClick={advance}>
+            {isLast ? "Save result & view progress" : "Next expression"}{" "}
+            <ChevronRight />
+          </button>
+        </>
+      )}
     </div>
   );
 }
-function MeaningPractice({ target, terms }: { target?: Term; terms: Term[] }) {
-  const [show, setShow] = useState(false);
+function MeaningPractice({
+  text,
+  terms,
+  onComplete,
+}: {
+  text: string;
+  terms: Term[];
+  onComplete: (result: {
+    correct: number;
+    incorrect: number;
+    total: number;
+  }) => void;
+}) {
+  const [idx, setIdx] = useState(0);
+  const [selected, setSelected] = useState("");
+  const [revealed, setRevealed] = useState(false);
+  const [correct, setCorrect] = useState(0);
+  const [wrong, setWrong] = useState(0);
+  const target = terms[idx];
+  const contextSentences = useMemo(
+    () => contextSentencesFor(text, terms),
+    [text, terms],
+  );
+  const options = useMemo(() => {
+    if (!target) return [];
+    const distractors = shuffleTerms(
+      terms.filter((x) => x.id !== target.id),
+      3,
+    );
+    return shuffleTerms([target, ...distractors], distractors.length + 1);
+  }, [target, terms, idx]);
+  if (!terms.length) return <p>No matched vocabulary in this text.</p>;
   if (!target) return null;
+  const contextSentence = contextSentences[idx];
+  const isLast = idx + 1 >= terms.length;
+  function check() {
+    const ok = selected === target!.id;
+    if (ok) setCorrect((value) => value + 1);
+    else setWrong((value) => value + 1);
+    setRevealed(true);
+  }
+  function advance() {
+    if (isLast) {
+      onComplete({
+        correct,
+        incorrect: wrong,
+        total: terms.length,
+      });
+      return;
+    }
+    setIdx((value) => value + 1);
+    setSelected("");
+    setRevealed(false);
+  }
   return (
-    <div className="context-quiz">
+    <div className="context-quiz" key={target.id}>
       <span className="kicker">MEANING IN CONTEXT</span>
-      <h2>“{target.example || target.term}”</h2>
+      <p>
+        Question {idx + 1} of {terms.length}
+      </p>
+      <h2>“{contextSentence}”</h2>
       <p>
         What does <mark>{target.term}</mark> mean here?
       </p>
-      {[target, ...terms.filter((x) => x.id !== target.id).slice(0, 3)].map(
-        (t) => (
-          <button key={t.id} onClick={() => setShow(t.id === target.id)}>
-            {t.definition}
+      {options.map((t) => (
+        <button
+          key={t.id}
+          className={selected === t.id ? "selected" : ""}
+          disabled={revealed}
+          onClick={() => !revealed && setSelected(t.id)}
+        >
+          {t.definition}
+        </button>
+      ))}
+      {!revealed ? (
+        <button className="btn" disabled={!selected} onClick={check}>
+          Check answer
+        </button>
+      ) : (
+        <>
+          <div className="correct-note">
+            <Check />
+            {selected === target.id
+              ? "Exactly — context gives the expression its precise meaning."
+              : `The correct meaning is: ${target.definition}`}
+          </div>
+          <button className="btn" onClick={advance}>
+            {isLast ? "Save result & view progress" : "Next expression"}{" "}
+            <ChevronRight />
           </button>
-        ),
-      )}
-      {show && (
-        <div className="correct-note">
-          <Check />
-          Exactly — context gives the expression its precise meaning.
-        </div>
+        </>
       )}
     </div>
   );
