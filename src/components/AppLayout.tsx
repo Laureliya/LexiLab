@@ -86,7 +86,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       <main className="app-main">
         <PageMascotTip path={loc.pathname} />
         {children}
-        {loc.pathname === "/dashboard" && sessions.length > 0 && (
+        {loc.pathname === "/dashboard" &&
+          sessions.length > 0 &&
+          libraryTexts.length > 12 && (
           <section className="context-dashboard">
             <div className="context-dash-mascot" aria-label="Harley mascot" />
             <div>
