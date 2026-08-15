@@ -1,0 +1,4 @@
+/* Scale the sprite sheet on one axis only: the browser derives height from the source ratio. */
+.guide-mascot,.mascot-slot{background-size:400% auto!important}
+.mascot-slot{width:min(100%,200px);justify-self:center}
+@media(max-width:700px){.mascot-slot{width:158px}}

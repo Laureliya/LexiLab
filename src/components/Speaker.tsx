@@ -1,0 +1,1 @@
+import {Volume2} from 'lucide-react';import {useSpeech} from '../hooks/useSpeech';export default function Speaker({text}:{text:string}){const say=useSpeech();return <button className="icon-btn" aria-label={`Pronounce ${text}`} onClick={e=>{e.stopPropagation();say(text)}}><Volume2 size={18}/></button>}

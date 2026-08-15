@@ -1,0 +1,1 @@
+export function useSpeech(){return (text:string,accent='en-GB')=>{if(!('speechSynthesis'in window))return;window.speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(text);u.lang=accent;u.rate=.88;window.speechSynthesis.speak(u)}}

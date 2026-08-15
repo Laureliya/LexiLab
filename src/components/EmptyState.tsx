@@ -1,0 +1,1 @@
+import {BookOpen} from 'lucide-react';export default function EmptyState({title,copy,action}:{title:string;copy:string;action?:React.ReactNode}){return <div className="empty"><span><BookOpen/></span><h3>{title}</h3><p>{copy}</p>{action}</div>}
